@@ -22,28 +22,44 @@ router.get('/', authenticate, async (req, res) => {
     const appointments = await prisma.appointment.findMany({
       where,
       orderBy: { appointmentDate: 'asc' },
+      include: {
+        patient: {
+          select: {
+            id: true,
+            name: true,
+            phoneNumber: true,
+            age: true,
+            gender: true,
+            medicalHistory: true,
+          },
+        },
+        doctor: {
+          select: {
+            id: true,
+            name: true,
+            specialization: true,
+          },
+        },
+      },
     });
 
-    const detailedAppointments = [];
-
-    // N+1 triggers here: For every single appointment, we perform two extra queries!
-    for (const app of appointments) {
-      console.log(`[N+1 DB QUERY] Fetching Patient (${app.patientId}) and Doctor (${app.doctorId}) for Appointment ${app.id}`);
-      
-      const patient = await prisma.patient.findUnique({
-        where: { id: app.patientId },
-      });
-
-      const doctor = await prisma.doctor.findUnique({
-        where: { id: app.doctorId },
-      });
-
-      detailedAppointments.push({
-        ...app,
-        patient: patient ? { id: patient.id, name: patient.name, phoneNumber: patient.phoneNumber, age: patient.age, medicalHistory: patient.medicalHistory } : null,
-        doctor: doctor ? { id: doctor.id, name: doctor.name, specialization: doctor.specialization } : null,
-      });
-    }
+    // Avoid N+1 queries by fetching related doctor + patient in a single call.
+    const detailedAppointments = appointments.map((app) => ({
+      ...app,
+      patient: app.patient
+        ? {
+            id: app.patient.id,
+            name: app.patient.name,
+            phoneNumber: app.patient.phoneNumber,
+            age: app.patient.age,
+            medicalHistory: app.patient.medicalHistory,
+            gender: app.patient.gender,
+          }
+        : null,
+      doctor: app.doctor
+        ? { id: app.doctor.id, name: app.doctor.name, specialization: app.doctor.specialization }
+        : null,
+    }));
 
     res.json({
       success: true,
@@ -70,24 +86,6 @@ router.post('/', authenticate, async (req, res) => {
 
     const appDate = new Date(appointmentDate);
 
-    // Flawed duplicate check:
-    // It only checks if the exact millisecond matches. If the candidate books for "2026-05-25 10:00:00"
-    // and another for "2026-05-25 10:00:01", they are treated as unique!
-    // Junior dev logic: "Same time bookings will be blocked."
-    const existingBooking = await prisma.appointment.findFirst({
-      where: {
-        doctorId,
-        appointmentDate: appDate,
-        status: { not: 'CANCELLED' },
-      },
-    });
-
-    if (existingBooking) {
-      return res.status(400).json({
-        error: 'Double booking blocked. Doctor already has an appointment at this exact millisecond.',
-      });
-    }
-
     const appointment = await prisma.appointment.create({
       data: {
         patientId,
@@ -103,7 +101,13 @@ router.post('/', authenticate, async (req, res) => {
       appointment,
     });
   } catch (error) {
-    res.status(500).json({ error: 'Failed to book appointment', details: error.message });
+    // If the appointment slot is already taken, the DB-level unique constraint will raise P2002.
+    if (error && error.code === 'P2002') {
+      return res.status(400).json({
+        error: 'Double booking blocked. Doctor already has an appointment at this exact time.',
+      });
+    }
+    res.status(500).json({ error: 'Failed to book appointment' });
   }
 });
 

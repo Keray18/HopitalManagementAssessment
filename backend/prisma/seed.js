@@ -6,6 +6,8 @@ const prisma = new PrismaClient();
 async function main() {
   const passwordHash = await bcrypt.hash('password123', 10);
 
+  // Reset all relevant data for a clean test baseline
+  await prisma.dailyDoctorTokenCounter.deleteMany();
   await prisma.queueToken.deleteMany();
   await prisma.appointment.deleteMany();
   await prisma.doctor.deleteMany();

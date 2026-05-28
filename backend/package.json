@@ -6,10 +6,11 @@
   "scripts": {
     "start": "node src/index.js",
     "dev": "nodemon src/index.js",
-    "prisma:generate": "prisma generate",
+    "prisma:generate": "node scripts/prisma-generate-best-effort.js",
     "prisma:migrate": "prisma migrate dev",
+    "prisma:push": "prisma db push --accept-data-loss",
     "prisma:seed": "node prisma/seed.js",
-    "db:setup": "prisma migrate dev && node prisma/seed.js"
+    "db:setup": "prisma db push --accept-data-loss && node scripts/prisma-generate-best-effort.js && node prisma/seed.js"
   },
   "dependencies": {
     "@prisma/client": "^5.14.0",

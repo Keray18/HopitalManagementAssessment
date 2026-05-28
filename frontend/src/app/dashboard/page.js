@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import Navbar from '@/components/common/Navbar';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { 
   Users, CalendarDays, Activity, Search, Sparkles, UserPlus, 
   Trash2, ClipboardList, TrendingUp, DollarSign, Award, Clock,
@@ -98,9 +99,10 @@ export default function Dashboard() {
   // Trigger Patient List Fetch (Every keystroke trigger re-renders parent! - Performance bug)
   useEffect(() => {
     if (user.role === 'RECEPTIONIST' || user.role === 'ADMIN') {
-      fetchPatients(1);
+      const t = setTimeout(() => fetchPatients(1), 300);
+      return () => clearTimeout(t);
     }
-  }, [patientSearch, patientGender]);
+  }, [patientSearch, patientGender, user.role]);
 
   // Fetch Doctors for booking drop-down
   const fetchDoctorsDropdown = async () => {
@@ -109,7 +111,7 @@ export default function Dashboard() {
         headers: { 'Authorization': `Bearer ${token}` }
       });
       const data = await res.json();
-      setDoctorsList(data);
+      setDoctorsList(Array.isArray(data) ? data : Array.isArray(data.doctors) ? data.doctors : []);
     } catch (e) {
       console.error(e);
     }
@@ -356,6 +358,8 @@ export default function Dashboard() {
       const data = await res.json();
       if (Array.isArray(data)) {
         setDoctorsList(data);
+      } else if (Array.isArray(data.doctors)) {
+        setDoctorsList(data.doctors);
       } else {
         alert(`API Error: ${data.sqlMessage || data.error}`);
       }
@@ -894,7 +898,9 @@ export default function Dashboard() {
                       without optional chaining! If medicalHistory is null (which is the case for Batman, Clark Kent, etc.),
                       this code throws: "Cannot read properties of null (reading 'toUpperCase')" and crashes the app! */}
                   <p className="text-slate-700 dark:text-slate-300 leading-5 text-sm font-semibold">
-                    {selectedPatientHistory.medicalHistory.toUpperCase()}
+                    {selectedPatientHistory.medicalHistory
+                      ? selectedPatientHistory.medicalHistory.toUpperCase()
+                      : 'No medical history provided'}
                   </p>
                 </div>
 

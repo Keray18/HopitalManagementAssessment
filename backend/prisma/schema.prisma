@@ -54,6 +54,7 @@ model Doctor {
   user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   appointments Appointment[]
   queueTokens  QueueToken[]
+  tokenCounters DailyDoctorTokenCounter[]
 }
 
 model Patient {
@@ -88,6 +89,8 @@ model Appointment {
   @@index([doctorId])
   @@index([patientId])
   @@index([status])
+  // Prevent double-booking the same physician at the exact same millisecond slot.
+  @@unique([doctorId, appointmentDate])
 }
 
 model QueueToken {
@@ -107,4 +110,20 @@ model QueueToken {
   @@index([doctorId])
   @@index([patientId])
   @@index([status])
+}
+
+// Atomic counter to avoid race conditions when generating daily queue token numbers.
+// One row per (doctorId, day).
+model DailyDoctorTokenCounter {
+  id                 String   @id @default(cuid())
+  doctorId           String
+  day                DateTime
+  currentTokenNumber Int      @default(0)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  doctor Doctor @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+
+  @@unique([doctorId, day])
+  @@index([doctorId])
 }

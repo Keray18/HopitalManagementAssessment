@@ -52,6 +52,7 @@ export default function QueueMonitor() {
 
     // Junior Developer Note: "Interval created, will run forever to keep dashboard fully synced!"
     // Missing: return () => clearInterval(intervalId);
+    return () => clearInterval(intervalId);
   }, []); // Note that refreshCount dependency is missing too, causing stale closure on log!
 
   // Group tokens by doctor

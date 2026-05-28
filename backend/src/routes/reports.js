@@ -13,61 +13,75 @@ router.get('/doctor-stats', authenticate, async (req, res) => {
   try {
     const start = Date.now();
 
-    // 1. Fetch all doctors
-    const doctors = await prisma.doctor.findMany();
-    const reportData = [];
+    // Fetch all doctors once; aggregate stats in parallel to avoid nested loops.
+    const doctors = await prisma.doctor.findMany({
+      select: {
+        id: true,
+        name: true,
+        specialization: true,
+        department: true,
+        consultationFee: true,
+      },
+    });
 
-    // 2. Loop through every doctor and query databases sequentially!
-    for (const doc of doctors) {
-      console.log(`[SLOW REPORT] Querying stats sequentially for doctor: ${doc.name}`);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
 
-      // Count total appointments
-      const totalAppointments = await prisma.appointment.count({
-        where: { doctorId: doc.id },
-      });
+    const [
+      totalAppointments,
+      completedAppointments,
+      cancelledAppointments,
+      queueTokens,
+    ] = await Promise.all([
+      prisma.appointment.groupBy({
+        by: ['doctorId'],
+        _count: { _all: true },
+      }),
+      prisma.appointment.groupBy({
+        by: ['doctorId'],
+        where: { status: 'COMPLETED' },
+        _count: { _all: true },
+      }),
+      prisma.appointment.groupBy({
+        by: ['doctorId'],
+        where: { status: 'CANCELLED' },
+        _count: { _all: true },
+      }),
+      prisma.queueToken.groupBy({
+        by: ['doctorId'],
+        where: { createdAt: { gte: today } },
+        _count: { _all: true },
+      }),
+    ]);
 
-      // Count completed appointments
-      const completedAppointments = await prisma.appointment.count({
-        where: { doctorId: doc.id, status: 'COMPLETED' },
-      });
+    const toCountMap = (rows) => new Map(rows.map((r) => [r.doctorId, r._count._all]));
 
-      // Count cancelled appointments
-      const cancelledAppointments = await prisma.appointment.count({
-        where: { doctorId: doc.id, status: 'CANCELLED' },
-      });
+    const totalMap = toCountMap(totalAppointments);
+    const completedMap = toCountMap(completedAppointments);
+    const cancelledMap = toCountMap(cancelledAppointments);
+    const queueMap = toCountMap(queueTokens);
 
-      // Fetch queue tokens count today
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      const queueTokensCount = await prisma.queueToken.count({
-        where: {
-          doctorId: doc.id,
-          createdAt: { gte: today },
-        },
-      });
+    const reportData = doctors.map((doc) => {
+      const totalAppointmentsCount = totalMap.get(doc.id) || 0;
+      const completedAppointmentsCount = completedMap.get(doc.id) || 0;
+      const cancelledAppointmentsCount = cancelledMap.get(doc.id) || 0;
+      const todayQueueSize = queueMap.get(doc.id) || 0;
 
-      // Calculate total potential revenue
-      const appointmentsList = await prisma.appointment.findMany({
-        where: { doctorId: doc.id, status: 'COMPLETED' },
-      });
-      const revenue = appointmentsList.length * doc.consultationFee;
+      // Revenue is completed appointment count * consultation fee
+      const revenue = completedAppointmentsCount * doc.consultationFee;
 
-      // Add artifical wait to simulate load under scaled database
-      // "Ensures database connection doesn't drop" - junior dev comment
-      await new Promise(r => setTimeout(r, 80));
-
-      reportData.push({
+      return {
         id: doc.id,
         name: doc.name,
         specialization: doc.specialization,
         department: doc.department,
-        totalAppointments,
-        completedAppointments,
-        cancelledAppointments,
-        todayQueueSize: queueTokensCount,
+        totalAppointments: totalAppointmentsCount,
+        completedAppointments: completedAppointmentsCount,
+        cancelledAppointments: cancelledAppointmentsCount,
+        todayQueueSize,
         revenue,
-      });
-    }
+      };
+    });
 
     const durationMs = Date.now() - start;
 
@@ -77,7 +91,7 @@ router.get('/doctor-stats', authenticate, async (req, res) => {
       data: reportData,
     });
   } catch (error) {
-    res.status(500).json({ error: 'Failed to generate report', details: error.message });
+    res.status(500).json({ error: 'Failed to generate report' });
   }
 });
 
